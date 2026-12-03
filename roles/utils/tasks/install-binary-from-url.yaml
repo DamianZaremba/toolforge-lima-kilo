@@ -15,6 +15,7 @@
 - name: Check if target file exists for '{{ binary.name }}'
   ansible.builtin.stat:
     path: "{{ binary.path }}"
+    checksum_algorithm: sha256
   register: dest_file
 
 - name: Create nodes custom binaries mount directories on cache disk
@@ -24,8 +25,11 @@
     creates: "{{ cache_disk_mount }}/custom_binaries"
 
 - name: Download, extract, install and cleanup for '{{ binary.name }}'
+  # For a raw binary, also replace the target file if it is not the expected
+  # file, for example a binary for a different architecture.
   when: >
     not dest_file.stat.exists
+    or (not binary.unpack and dest_file.stat.checksum != (binary.checksum | regex_replace('^sha256:', '')))
     or not downloaded_file.stat.exists
     or downloaded_file.stat.checksum != (binary.checksum | regex_replace('^sha256:', ''))
   block:
@@ -59,9 +63,10 @@
 
     - name: Find the right file to install for '{{ binary.name }}'
       become: true
-      # we don't really know where is the file we want to install,
-      # specially if inside an unpacked archive
-      # this search should work for both raw/unpacked binaries
+      # Search the unpacked archive for the binary, because its path in the
+      # archive is not known. Do not search for a raw binary: the cache
+      # directory can contain the files for two architectures, and the
+      # search can find the wrong one.
       ansible.builtin.find:
         path: "{{ download_dir.path }}"
         pattern: "*{{ binary.name }}*"
@@ -71,7 +76,9 @@
           - "*tar.bz2"
           - "*tar"
       register: find
-      when: download_dir.path is defined
+      when:
+        - binary.unpack
+        - download_dir.path is defined
       # assert: something is really wrong if we couldn't find a file to install
       failed_when: find.matched < 1
 
@@ -82,4 +89,6 @@
         mode: "0755"
         remote_src: true
       vars:
-        src: "{{ find.files[0].path }}"
+        # For an archive, use the file from the search. For a raw binary,
+        # use the downloaded file.
+        src: "{{ find.files[0].path if binary.unpack else download_dir.path ~ '/' ~ binary.url.rsplit('/', 1)[-1] }}"
