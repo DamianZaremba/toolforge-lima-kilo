@@ -37,7 +37,8 @@ portForwards:
     hostPort: 8080
 
 #@@ADDITIONAL_DISKS_PLACEHOLDER@@additionalDisks:
-#@@ADDITIONAL_DISKS_PLACEHOLDER@@  - cache
+#@@ADDITIONAL_DISKS_PLACEHOLDER@@  - name: cache
+#@@ADDITIONAL_DISKS_PLACEHOLDER@@    mount: false
 
 provision:
   - mode: system

@@ -8,24 +8,24 @@
     owner: "root"
     group: "root"
   notify: Restart docker to pickup change
-# Mounts below require the Docker restart to happen
-- name: Flush handlers before relying on overlay2 being available
+
+- name: Restart Docker now, before the roles below pull images
   ansible.builtin.meta: flush_handlers
+
+- name: Mount the cache disk, and start Docker only once it is mounted
+  become: true
+  ansible.posix.mount:
+    path: "{{ cache_disk_mount }}"
+    src: "LABEL=lima-cache"
+    fstype: ext4
+    opts: "x-systemd.required-by=docker.service,x-systemd.before=docker.service"
+    state: mounted
+  when: use_cache == "true"
 
 - name: Create nodes containerd mount directories on cache disk
   become: true
   ansible.builtin.command: mkdir -p {{ cache_disk_mount }}/{{ item.name }}
   args:
     creates: "{{ cache_disk_mount }}/{{ item.name }}"
-  loop: "{{ nodes + [{'name': 'local'}] }}"
-  when: use_cache == "true"
-
-- name: Mount local containerd directory to cache disk
-  become: true
-  ansible.posix.mount:
-    path: "{{ cache_disk_mount }}/local"
-    src: "/var/lib/docker/overlay2"
-    fstype: none
-    opts: bind
-    state: mounted
+  loop: "{{ nodes }}"
   when: use_cache == "true"
