@@ -253,7 +253,8 @@ main() {
     fi
 
     if [[ "$use_cache" == "true" ]]; then
-        if ! limactl disk list cache | grep -q cache; then
+        # not `grep -q` to avoid https://www.shellcheck.net/wiki/SC2337
+        if ! limactl disk list cache | grep cache >/dev/null; then
             limactl disk create cache --size 50GiB
         fi
         sed -i.bak -e "s|#@@ADDITIONAL_DISKS_PLACEHOLDER@@||g" "$CURDIR/lima-vm/lima-kilo.yaml" \
