@@ -15,6 +15,7 @@
 - name: Check if target file exists for '{{ binary.name }}'
   ansible.builtin.stat:
     path: "{{ binary.path }}"
+    checksum_algorithm: sha256
   register: dest_file
 
 - name: Create nodes custom binaries mount directories on cache disk
@@ -24,10 +25,21 @@
     creates: "{{ cache_disk_mount }}/custom_binaries"
 
 - name: Download, extract, install and cleanup for '{{ binary.name }}'
+  # Install the executable if one of these is true:
+  # - The executable is not installed.
+  # - The checksum of the installed executable is not `binary.checksum`,
+  #   for example after a run for another architecture. Check this only if
+  #   `unpack` is false, because then the download is the executable.
+  # - The cache does not have the download for this architecture.
+  # - The checksum of the download in the cache is not `binary.checksum`,
+  #   for example a file of an older version or of another architecture.
   when: >
     not dest_file.stat.exists
+    or (not binary.unpack and dest_file.stat.checksum != (binary.checksum | regex_replace('^sha256:', '')))
     or not downloaded_file.stat.exists
     or downloaded_file.stat.checksum != (binary.checksum | regex_replace('^sha256:', ''))
+  vars:
+    download_name: "{{ binary.url.rsplit('/', 1)[-1] }}"
   block:
     - name: Create cache directory for '{{ binary.name }}'
       become: true
@@ -48,30 +60,33 @@
         not downloaded_file.stat.exists
         or downloaded_file.stat.checksum != (binary.checksum | regex_replace('^sha256:', ''))
 
+    - name: Create unpack directory for '{{ binary.name }}'
+      # Unpack each archive in its own directory: the cache directory can
+      # contain the archives for two architectures.
+      ansible.builtin.file:
+        path: "{{ download_dir.path }}/{{ download_name }}.unpacked"
+        state: directory
+        mode: "0755"
+      register: unpack_dir
+      when: binary.unpack
+
     - name: Unpack '{{ binary.name }}'
       ansible.builtin.unarchive:
-        src: "{{ download_dir.path }}/{{ src }}"
-        dest: "{{ download_dir.path }}"
+        src: "{{ download_dir.path }}/{{ download_name }}"
+        dest: "{{ unpack_dir.path }}"
         remote_src: true
-      vars:
-        src: "{{ binary.url.rsplit('/', 1)[-1] }}"
       when: binary.unpack
 
     - name: Find the right file to install for '{{ binary.name }}'
       become: true
-      # we don't really know where is the file we want to install,
-      # specially if inside an unpacked archive
-      # this search should work for both raw/unpacked binaries
+      # The path of the executable in the archive is not known, thus
+      # search for it.
       ansible.builtin.find:
-        path: "{{ download_dir.path }}"
+        path: "{{ unpack_dir.path }}"
         pattern: "*{{ binary.name }}*"
         recurse: true
-        excludes:
-          - "*tar.gz"
-          - "*tar.bz2"
-          - "*tar"
       register: find
-      when: download_dir.path is defined
+      when: binary.unpack
       # assert: something is really wrong if we couldn't find a file to install
       failed_when: find.matched < 1
 
@@ -82,4 +97,5 @@
         mode: "0755"
         remote_src: true
       vars:
-        src: "{{ find.files[0].path }}"
+        # If `unpack` is false, the download is the executable.
+        src: "{{ find.files[0].path if binary.unpack else download_dir.path ~ '/' ~ download_name }}"
